@@ -16,6 +16,7 @@ import { apiFetch } from "@/lib/api";
 import { useMobileAuth } from "@/lib/auth";
 import { useAppTheme } from "@/lib/theme";
 import { MobileMarkdownView } from "@/components/MobileMarkdownView";
+import { getCachedMobilePost, setCachedMobilePost } from "@/lib/cache";
 
 interface PostDetail {
   id: string;
@@ -40,8 +41,9 @@ export default function PostReaderScreen() {
   const { user } = useMobileAuth();
   const router = useRouter();
 
-  const [post, setPost] = useState<PostDetail | null>(null);
-  const [loading, setLoading] = useState(true);
+  const initialCached = id ? getCachedMobilePost<PostDetail>(id) : null;
+  const [post, setPost] = useState<PostDetail | null>(initialCached);
+  const [loading, setLoading] = useState(!initialCached);
   const [speaking, setSpeaking] = useState(false);
   const cancelledRef = useRef(false);
 
@@ -57,9 +59,17 @@ export default function PostReaderScreen() {
 
   useEffect(() => {
     if (!id) return;
+    const cached = getCachedMobilePost<PostDetail>(id);
+    if (cached) {
+      setPost(cached);
+      setLoading(false);
+    }
     apiFetch<{ post?: PostDetail }>(`/api/posts/${encodeURIComponent(id)}`)
       .then((res) => {
-        if (res.ok && res.data.post) setPost(res.data.post);
+        if (res.ok && res.data.post) {
+          setPost(res.data.post);
+          setCachedMobilePost(id, res.data.post);
+        }
       })
       .finally(() => setLoading(false));
 

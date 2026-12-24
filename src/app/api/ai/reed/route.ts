@@ -82,7 +82,7 @@ Rules:
 - Return ONLY valid JSON: { "title": "...", "content": "..." }.`;
 
   const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -95,7 +95,10 @@ Rules:
     }
   );
 
-  if (!res.ok) return null;
+  if (!res.ok) {
+    console.warn(`Gemini Reed failed with HTTP ${res.status}; falling back.`);
+    return null;
+  }
   const data = await res.json();
   const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!rawText) return null;

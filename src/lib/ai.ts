@@ -181,7 +181,7 @@ Body: ${cleanBody.slice(0, 6000)}`;
 
     const [clsRes, emb] = await Promise.all([
       fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -195,7 +195,10 @@ Body: ${cleanBody.slice(0, 6000)}`;
       embedWithGemini(`${title}. ${cleanBody.slice(0, 2000)}`),
     ]);
 
-    if (!clsRes.ok) return null;
+    if (!clsRes.ok) {
+      console.warn(`Gemini analyze failed with HTTP ${clsRes.status}; falling back.`);
+      return null;
+    }
     const clsData = await clsRes.json();
     const rawText = clsData?.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!rawText) return null;

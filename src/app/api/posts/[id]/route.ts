@@ -4,6 +4,11 @@ import { getCurrentUser } from "@/lib/auth";
 import { analyzePostContent, Pillar } from "@/lib/ai";
 import { estimateReadTime, safeJsonParse } from "@/lib/utils";
 import { checkRateLimit, verifySameOrigin } from "@/lib/security";
+import {
+  getCachedPostDetail,
+  invalidateServerPostCaches,
+  setCachedPostDetail,
+} from "@/lib/server-cache";
 
 const VALID_PILLARS = new Set<Pillar>(["Tech", "Finance", "Math"]);
 
@@ -13,21 +18,43 @@ export async function GET(
 ) {
   try {
     const { id } = await context.params;
+    const cached = getCachedPostDetail<{
+      id: string;
+      title: string;
+      content: string;
+      tldr: string;
+      pillars: string;
+      tags: string;
+      readTime: number;
+      published: boolean;
+      authorId: string;
+      createdAt: Date;
+      updatedAt: Date;
+      author: { id: string; uid: string; name: string; image: string | null; bio: string | null; socials: string };
+      interactions: { userId: string; type: string }[];
+    }>(id);
+
     const [user, post] = await Promise.all([
       getCurrentUser(),
-      prisma.post.findUnique({
-        where: { id },
-        include: {
-          author: {
-            select: { id: true, uid: true, name: true, image: true, bio: true, socials: true },
-          },
-          interactions: { select: { userId: true, type: true } },
-        },
-      }),
+      cached
+        ? Promise.resolve(cached)
+        : prisma.post.findUnique({
+            where: { id },
+            include: {
+              author: {
+                select: { id: true, uid: true, name: true, image: true, bio: true, socials: true },
+              },
+              interactions: { select: { userId: true, type: true } },
+            },
+          }),
     ]);
 
     if (!post) {
       return NextResponse.json({ error: "Post not found." }, { status: 404 });
+    }
+
+    if (post.published && !cached) {
+      setCachedPostDetail(id, post);
     }
 
     if (!post.published && post.authorId !== user?.id) {
@@ -129,6 +156,7 @@ export async function PATCH(
           published: false,
         },
       });
+      invalidateServerPostCaches(id);
       return NextResponse.json({ post: updated });
     }
 
@@ -166,6 +194,7 @@ export async function PATCH(
       },
     });
 
+    invalidateServerPostCaches(id);
     return NextResponse.json({ post: updated });
   } catch (err) {
     console.error("PATCH /api/posts/[id] error:", err);
@@ -196,6 +225,7 @@ export async function DELETE(
     }
 
     await prisma.post.delete({ where: { id } });
+    invalidateServerPostCaches(id);
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("DELETE /api/posts/[id] error:", err);

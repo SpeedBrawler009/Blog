@@ -5,6 +5,11 @@ import { analyzePostContent, embedText, Pillar } from "@/lib/ai";
 import { cosineSimilarity, rankFeedPosts, UserSignals } from "@/lib/recommender";
 import { estimateReadTime, safeJsonParse } from "@/lib/utils";
 import { checkRateLimit, getClientIp, verifySameOrigin } from "@/lib/security";
+import {
+  getCachedPublishedFeed,
+  invalidateServerPostCaches,
+  setCachedPublishedFeed,
+} from "@/lib/server-cache";
 
 const SEARCH_EXPANSIONS: Record<string, string> = {
   llm: "large language model transformer attention",
@@ -28,6 +33,23 @@ function expandSearchQuery(q: string): string {
 }
 
 const VALID_PILLARS = new Set<Pillar>(["Tech", "Finance", "Math"]);
+
+interface CachedPostRow {
+  id: string;
+  title: string;
+  content: string;
+  tldr: string;
+  pillars: string;
+  tags: string;
+  embedding: string;
+  readTime: number;
+  published: boolean;
+  authorId: string;
+  createdAt: Date;
+  updatedAt: Date;
+  author: { id: string; uid: string; name: string; image: string | null };
+  interactions: { userId: string; type: string }[];
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -66,30 +88,38 @@ export async function GET(req: NextRequest) {
       whereClause.author = { uid: authorUid };
     }
 
+    const cachedFeed = !authorUid ? getCachedPublishedFeed<CachedPostRow[]>() : null;
+
     const [user, rawPosts] = await Promise.all([
       getCurrentUser(),
-      prisma.post.findMany({
-        where: whereClause,
-        orderBy: { createdAt: "desc" },
-        take: needsEmbeddings ? 100 : offset + limit + 1,
-        select: {
-          id: true,
-          title: true,
-          content: true,
-          tldr: true,
-          pillars: true,
-          tags: true,
-          embedding: needsEmbeddings,
-          readTime: true,
-          published: true,
-          authorId: true,
-          createdAt: true,
-          updatedAt: true,
-          author: { select: { id: true, uid: true, name: true, image: true } },
-          interactions: { select: { userId: true, type: true } },
-        },
-      }),
+      cachedFeed
+        ? Promise.resolve(cachedFeed)
+        : prisma.post.findMany({
+            where: whereClause,
+            orderBy: { createdAt: "desc" },
+            take: authorUid ? offset + limit + 1 : 100,
+            select: {
+              id: true,
+              title: true,
+              content: true,
+              tldr: true,
+              pillars: true,
+              tags: true,
+              embedding: true,
+              readTime: true,
+              published: true,
+              authorId: true,
+              createdAt: true,
+              updatedAt: true,
+              author: { select: { id: true, uid: true, name: true, image: true } },
+              interactions: { select: { userId: true, type: true } },
+            },
+          }),
     ]);
+
+    if (!authorUid && !cachedFeed) {
+      setCachedPublishedFeed(rawPosts);
+    }
 
     let filtered = rawPosts;
 
@@ -304,6 +334,8 @@ export async function POST(req: NextRequest) {
         interactions: { select: { userId: true, type: true } },
       },
     });
+
+    invalidateServerPostCaches(post.id);
 
     return NextResponse.json(
       { post: formatPost(post, user.id), source: analysis.source },

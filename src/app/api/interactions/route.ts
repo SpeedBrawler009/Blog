@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
 import { checkRateLimit, verifySameOrigin } from "@/lib/security";
+import { invalidateServerPostCaches } from "@/lib/server-cache";
 
 const VALID_TYPES = new Set(["LIKE", "SAVE", "NEUTRAL"]);
 
@@ -60,6 +61,8 @@ export async function POST(req: NextRequest) {
     const count = await prisma.interaction.count({
       where: { postId, type },
     });
+
+    invalidateServerPostCaches(postId);
 
     return NextResponse.json({ active, count, type });
   } catch (err) {
