@@ -39,3 +39,17 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# python ai-service
+ai-service/.venv/
+**/__pycache__/
+*.py[cod]
+
+# local sqlite db
+prisma/dev.db*
+
+# mobile expo
+mobile/node_modules/
+mobile/.expo/
+mobile/dist/
+mobile/web-build/

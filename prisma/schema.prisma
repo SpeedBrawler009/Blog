@@ -1,0 +1,76 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                String        @id @default(cuid())
+  uid               String        @unique
+  name              String
+  email             String        @unique
+  passwordHash      String
+  image             String?
+  bio               String?
+  socials           String        @default("{}")
+  interests         String        @default("[]")
+  interestEmbedding String        @default("[]")
+  tokenVersion      Int           @default(0)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  posts        Post[]
+  interactions Interaction[]
+  following    Follow[]      @relation("Follower")
+  followers    Follow[]      @relation("Following")
+}
+
+model Post {
+  id        String   @id @default(cuid())
+  title     String
+  content   String
+  tldr      String   @default("[]")
+  pillars   String   @default("[]")
+  tags      String   @default("[]")
+  embedding String   @default("[]")
+  readTime  Int      @default(1)
+  published Boolean  @default(true)
+  authorId  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  author       User          @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  interactions Interaction[]
+
+  @@index([published, createdAt])
+  @@index([authorId])
+}
+
+model Interaction {
+  id        String   @id @default(cuid())
+  userId    String
+  postId    String
+  type      String   // "LIKE" | "SAVE" | "NEUTRAL"
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, postId, type])
+  @@index([postId, type])
+}
+
+model Follow {
+  id          String   @id @default(cuid())
+  followerId  String
+  followingId String
+  createdAt   DateTime @default(now())
+
+  follower  User @relation("Follower", fields: [followerId], references: [id], onDelete: Cascade)
+  following User @relation("Following", fields: [followingId], references: [id], onDelete: Cascade)
+
+  @@unique([followerId, followingId])
+}
