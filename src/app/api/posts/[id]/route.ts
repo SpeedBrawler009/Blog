@@ -13,17 +13,18 @@ export async function GET(
 ) {
   try {
     const { id } = await context.params;
-    const user = await getCurrentUser();
-
-    const post = await prisma.post.findUnique({
-      where: { id },
-      include: {
-        author: {
-          select: { id: true, uid: true, name: true, image: true, bio: true, socials: true },
+    const [user, post] = await Promise.all([
+      getCurrentUser(),
+      prisma.post.findUnique({
+        where: { id },
+        include: {
+          author: {
+            select: { id: true, uid: true, name: true, image: true, bio: true, socials: true },
+          },
+          interactions: { select: { userId: true, type: true } },
         },
-        interactions: { select: { userId: true, type: true } },
-      },
-    });
+      }),
+    ]);
 
     if (!post) {
       return NextResponse.json({ error: "Post not found." }, { status: 404 });

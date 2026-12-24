@@ -310,11 +310,11 @@ export default function PostReaderScreen() {
       {post.tldr.length > 0 && (
         <View style={[styles.tldrBox, { backgroundColor: colors.pillBg, borderColor: colors.border }]}>
           <Text style={[styles.tldrLabel, { color: colors.muted }]}>TL;DR</Text>
-          {post.tldr.map((b, i) => (
-            <Text key={i} style={[styles.tldrBullet, { color: colors.text }]}>
-              • {b}
-            </Text>
-          ))}
+          <MobileMarkdownView
+            content={post.tldr.map((b) => `- ${b}`).join("\n")}
+            compact
+            backgroundColor={colors.pillBg}
+          />
         </View>
       )}
 

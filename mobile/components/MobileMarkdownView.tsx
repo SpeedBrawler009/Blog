@@ -92,9 +92,18 @@ function markdownToSafeHtml(markdown: string): string {
   return out;
 }
 
-export function MobileMarkdownView({ content }: { content: string }) {
+export function MobileMarkdownView({
+  content,
+  compact = false,
+  backgroundColor,
+}: {
+  content: string;
+  compact?: boolean;
+  backgroundColor?: string;
+}) {
   const { colors } = useAppTheme();
-  const [height, setHeight] = useState(260);
+  const [height, setHeight] = useState(compact ? 56 : 260);
+  const bg = backgroundColor || colors.bg;
 
   const html = useMemo(() => {
     const bodyHtml = markdownToSafeHtml(content);
@@ -112,11 +121,11 @@ export function MobileMarkdownView({ content }: { content: string }) {
   html, body {
     margin: 0;
     padding: 0;
-    background: ${colors.bg};
+    background: ${bg};
     color: ${colors.text};
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    font-size: 15.5px;
-    line-height: 1.65;
+    font-size: ${compact ? "13.5px" : "15.5px"};
+    line-height: ${compact ? "1.55" : "1.65"};
     overflow-x: hidden;
   }
   h1, h2, h3 {
@@ -127,9 +136,9 @@ export function MobileMarkdownView({ content }: { content: string }) {
   }
   h2 { font-size: 19px; }
   h3 { font-size: 16.5px; }
-  p { margin: 0 0 14px; }
-  ul { margin: 0 0 14px; padding-left: 20px; }
-  li { margin-bottom: 6px; }
+  p { margin: ${compact ? "0" : "0 0 14px"}; }
+  ul { margin: ${compact ? "0" : "0 0 14px"}; padding-left: ${compact ? "16px" : "20px"}; }
+  li { margin-bottom: ${compact ? "4px" : "6px"}; }
   code {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 13px;
@@ -209,19 +218,20 @@ export function MobileMarkdownView({ content }: { content: string }) {
   </script>
 </body>
 </html>`;
-  }, [content, colors]);
+  }, [content, colors, compact, bg]);
 
   return (
-    <View style={{ height, backgroundColor: colors.bg }}>
+    <View style={{ height, backgroundColor: bg }}>
       <WebView
         originWhitelist={["*"]}
         source={{ html }}
         scrollEnabled={false}
         showsVerticalScrollIndicator={false}
-        style={{ flex: 1, backgroundColor: colors.bg }}
+        style={{ flex: 1, backgroundColor: bg }}
         onMessage={(e) => {
           const parsed = Number(e.nativeEvent.data);
-          if (!Number.isNaN(parsed) && parsed > 40) {
+          const minHeight = compact ? 24 : 40;
+          if (!Number.isNaN(parsed) && parsed > minHeight) {
             setHeight(Math.ceil(parsed));
           }
         }}

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Bookmark, EyeOff, Heart } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAuth } from "./AuthProvider";
+import { invalidateFeedCache, invalidatePostCache, prefetchPost } from "@/lib/client-cache";
 import { useRouter } from "next/navigation";
 
 export interface PostSummary {
@@ -78,6 +79,8 @@ export function PostCard({
         } else if (type === "NEUTRAL" && data.active) {
           onNeutralHide?.(post.id);
         }
+        invalidatePostCache(post.id);
+        invalidateFeedCache();
       }
     } finally {
       setBusy(false);
@@ -134,7 +137,12 @@ export function PostCard({
         </div>
       </div>
 
-      <Link href={`/posts/${post.id}`} className="block">
+      <Link
+        href={`/posts/${post.id}`}
+        onMouseEnter={() => prefetchPost(post.id)}
+        onFocus={() => prefetchPost(post.id)}
+        className="block"
+      >
         <h2 className="mb-1.5 text-lg font-semibold tracking-tight text-zinc-900 transition group-hover:text-zinc-600 dark:text-zinc-100 dark:group-hover:text-zinc-300">
           {post.title}
         </h2>

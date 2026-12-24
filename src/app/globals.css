@@ -31,6 +31,10 @@ body {
   border-radius: 9999px;
 }
 
+.dark .katex {
+  color: #f4f4f5;
+}
+
 .katex-display {
   overflow-x: auto;
   overflow-y: hidden;

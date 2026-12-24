@@ -8,6 +8,12 @@ import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import { ArticleAudioPlayer } from "@/components/ArticleAudioPlayer";
 import { useAuth } from "@/components/AuthProvider";
 import { extractHeadings } from "@/lib/utils";
+import {
+  getCachedPost,
+  invalidateFeedCache,
+  invalidatePostCache,
+  setCachedPost,
+} from "@/lib/client-cache";
 
 interface PostDetail {
   id: string;
@@ -41,18 +47,26 @@ export default function PostDetailPage() {
   const router = useRouter();
   const { user } = useAuth();
 
-  const [post, setPost] = useState<PostDetail | null>(null);
-  const [loading, setLoading] = useState(true);
+  const initialCached = getCachedPost<PostDetail>(id);
+  const [post, setPost] = useState<PostDetail | null>(() => initialCached);
+  const [loading, setLoading] = useState(() => !initialCached);
   const [progress, setProgress] = useState(0);
 
   const loadPost = useCallback(async () => {
-    setLoading(true);
+    const cached = getCachedPost<PostDetail>(id);
+    if (cached) {
+      setPost(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     try {
       const res = await fetch(`/api/posts/${id}`, { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
         setPost(data.post);
-      } else {
+        if (data.post) setCachedPost(id, data.post);
+      } else if (!cached) {
         setPost(null);
       }
     } finally {
@@ -89,11 +103,14 @@ export default function PostDetailPage() {
       const data = await res.json();
       setPost((prev) => {
         if (!prev) return prev;
-        if (type === "LIKE") return { ...prev, liked: data.active, likeCount: data.count };
-        if (type === "SAVE") return { ...prev, saved: data.active, saveCount: data.count };
-        if (type === "NEUTRAL") return { ...prev, neutral: data.active };
-        return prev;
+        let next = prev;
+        if (type === "LIKE") next = { ...prev, liked: data.active, likeCount: data.count };
+        else if (type === "SAVE") next = { ...prev, saved: data.active, saveCount: data.count };
+        else if (type === "NEUTRAL") next = { ...prev, neutral: data.active };
+        setCachedPost(prev.id, next);
+        return next;
       });
+      invalidateFeedCache();
     }
   };
 
@@ -118,6 +135,8 @@ export default function PostDetailPage() {
     if (!post || !confirm("Delete this article permanently?")) return;
     const res = await fetch(`/api/posts/${post.id}`, { method: "DELETE" });
     if (res.ok) {
+      invalidatePostCache(post.id);
+      invalidateFeedCache();
       router.push("/");
     }
   };
@@ -276,11 +295,10 @@ export default function PostDetailPage() {
               <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
                 TL;DR
               </div>
-              <ul className="list-disc space-y-1.5 pl-4 text-sm text-zinc-700 dark:text-zinc-300">
-                {post.tldr.map((bullet, idx) => (
-                  <li key={idx}>{bullet}</li>
-                ))}
-              </ul>
+              <MarkdownRenderer
+                content={post.tldr.map((bullet) => `- ${bullet}`).join("\n")}
+                compact
+              />
             </div>
           )}
 

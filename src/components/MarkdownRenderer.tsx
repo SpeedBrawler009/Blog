@@ -50,11 +50,20 @@ function isSafeImageSrc(src: string | undefined): boolean {
   }
 }
 
-export function MarkdownRenderer({ content }: { content: string }) {
+export function MarkdownRenderer({
+  content,
+  compact = false,
+}: {
+  content: string;
+  compact?: boolean;
+}) {
   const normalized = normalizeLatexDelimiters(content);
+  const proseClass = compact
+    ? "prose prose-sm prose-zinc max-w-none dark:prose-invert prose-p:my-0 prose-ul:my-0 prose-li:my-1 prose-a:text-zinc-900 dark:prose-a:text-zinc-100 prose-code:before:content-none prose-code:after:content-none"
+    : "prose prose-zinc max-w-none dark:prose-invert prose-headings:scroll-mt-20 prose-headings:font-semibold prose-a:text-zinc-900 dark:prose-a:text-zinc-100 prose-pre:rounded-xl prose-pre:border prose-pre:border-zinc-200 dark:prose-pre:border-zinc-800 prose-code:before:content-none prose-code:after:content-none";
 
   return (
-    <div className="prose prose-zinc max-w-none dark:prose-invert prose-headings:scroll-mt-20 prose-headings:font-semibold prose-a:text-zinc-900 dark:prose-a:text-zinc-100 prose-pre:rounded-xl prose-pre:border prose-pre:border-zinc-200 dark:prose-pre:border-zinc-800 prose-code:before:content-none prose-code:after:content-none">
+    <div className={proseClass}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[

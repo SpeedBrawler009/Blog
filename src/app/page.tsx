@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { PostCard, PostSummary } from "@/components/PostCard";
 import { useAuth } from "@/components/AuthProvider";
+import { getCachedFeed, setCachedFeed } from "@/lib/client-cache";
 
 const TABS = [
   { id: "for-you", label: "For You" },
@@ -18,6 +19,12 @@ interface SemanticPostSummary extends PostSummary {
   similarity?: number;
 }
 
+interface CachedFeedPayload {
+  posts: PostSummary[];
+  similarPosts: SemanticPostSummary[];
+  hasMore: boolean;
+}
+
 function FeedContent() {
   const searchParams = useSearchParams();
   const q = searchParams.get("q") || "";
@@ -25,29 +32,50 @@ function FeedContent() {
 
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("for-you");
   const [pillar, setPillar] = useState<(typeof PILLARS)[number]>("All");
-  const [posts, setPosts] = useState<PostSummary[]>([]);
-  const [similarPosts, setSimilarPosts] = useState<SemanticPostSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [hasMore, setHasMore] = useState(false);
+  const cacheKey = `${user?.id || "anon"}|${tab}|${pillar}|${q}`;
+  const initialCached = getCachedFeed<CachedFeedPayload>(cacheKey);
+
+  const [posts, setPosts] = useState<PostSummary[]>(() => initialCached?.posts ?? []);
+  const [similarPosts, setSimilarPosts] = useState<SemanticPostSummary[]>(
+    () => initialCached?.similarPosts ?? []
+  );
+  const [loading, setLoading] = useState(() => !initialCached);
+  const [hasMore, setHasMore] = useState(() => initialCached?.hasMore ?? false);
   const [loadingMore, setLoadingMore] = useState(false);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
   const loadPosts = useCallback(async () => {
-    setLoading(true);
+    const cached = getCachedFeed<CachedFeedPayload>(cacheKey);
+    if (cached) {
+      setPosts(cached.posts);
+      setSimilarPosts(cached.similarPosts);
+      setHasMore(cached.hasMore);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     try {
       const params = new URLSearchParams({ tab, pillar, offset: "0", limit: "10" });
       if (q) params.set("q", q);
       const res = await fetch(`/api/posts?${params.toString()}`, { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
-        setPosts(data.posts || []);
-        setSimilarPosts(data.similarPosts || []);
-        setHasMore(Boolean(data.hasMore));
+        const nextPosts: PostSummary[] = data.posts || [];
+        const nextSimilar: SemanticPostSummary[] = data.similarPosts || [];
+        const nextHasMore = Boolean(data.hasMore);
+        setPosts(nextPosts);
+        setSimilarPosts(nextSimilar);
+        setHasMore(nextHasMore);
+        setCachedFeed<CachedFeedPayload>(cacheKey, {
+          posts: nextPosts,
+          similarPosts: nextSimilar,
+          hasMore: nextHasMore,
+        });
       }
     } finally {
       setLoading(false);
     }
-  }, [tab, pillar, q]);
+  }, [tab, pillar, q, cacheKey]);
 
   const loadMore = useCallback(async () => {
     if (loadingMore || !hasMore) return;
