@@ -31,7 +31,6 @@ const VALID_PILLARS = new Set<Pillar>(["Tech", "Finance", "Math"]);
 
 export async function GET(req: NextRequest) {
   try {
-    const user = await getCurrentUser();
     const { searchParams } = new URL(req.url);
     const tab = searchParams.get("tab") || "for-you";
     const pillar = searchParams.get("pillar") || "All";
@@ -43,6 +42,7 @@ export async function GET(req: NextRequest) {
     const limit = Math.min(30, Math.max(1, Number.parseInt(searchParams.get("limit") || "10", 10) || 10));
 
     if (draftsOnly) {
+      const user = await getCurrentUser();
       if (!user) {
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
       }
@@ -59,19 +59,37 @@ export async function GET(req: NextRequest) {
       });
     }
 
+    const needsEmbeddings = Boolean(q) || (tab === "for-you" && !savedOnly && !authorUid);
+
     const whereClause: Record<string, unknown> = { published: true };
     if (authorUid) {
       whereClause.author = { uid: authorUid };
     }
 
-    const rawPosts = await prisma.post.findMany({
-      where: whereClause,
-      orderBy: { createdAt: "desc" },
-      include: {
-        author: { select: { id: true, uid: true, name: true, image: true } },
-        interactions: { select: { userId: true, type: true } },
-      },
-    });
+    const [user, rawPosts] = await Promise.all([
+      getCurrentUser(),
+      prisma.post.findMany({
+        where: whereClause,
+        orderBy: { createdAt: "desc" },
+        take: needsEmbeddings ? 100 : offset + limit + 1,
+        select: {
+          id: true,
+          title: true,
+          content: true,
+          tldr: true,
+          pillars: true,
+          tags: true,
+          embedding: needsEmbeddings,
+          readTime: true,
+          published: true,
+          authorId: true,
+          createdAt: true,
+          updatedAt: true,
+          author: { select: { id: true, uid: true, name: true, image: true } },
+          interactions: { select: { userId: true, type: true } },
+        },
+      }),
+    ]);
 
     let filtered = rawPosts;
 

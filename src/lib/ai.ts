@@ -8,7 +8,7 @@ export interface AnalyzeResult {
   tldr: string[];
   embedding: number[];
   reason: string | null;
-  source: "transformer" | "fallback";
+  source: "gemini" | "transformer" | "fallback";
 }
 
 const LOCAL_AI_URL = "http://127.0.0.1:8000";
@@ -58,35 +58,19 @@ const PILLAR_KEYWORDS: Record<Pillar, string[]> = {
   ],
 };
 
-function fallbackAnalyze(
-  title: string,
-  content: string,
-  userPillars?: string[]
-): AnalyzeResult {
+function checkQuality(title: string, content: string): { cleanBody: string; error: string | null } {
   const titleWords = title.toLowerCase().match(/[a-z0-9]+/g) || [];
   const alphaChars = (title.match(/[a-zA-Z]/g) || []).length;
   if (titleWords.length < 2 || alphaChars < 6) {
     return {
-      accepted: false,
-      pillars: [],
-      pillarScores: {},
-      tags: [],
-      tldr: [],
-      embedding: [],
-      reason: "Title is too short or lacks meaningful words. Please provide a clear, descriptive title.",
-      source: "fallback",
+      cleanBody: "",
+      error: "Title is too short or lacks meaningful words. Please provide a clear, descriptive title.",
     };
   }
   if (titleWords.some((w) => PROFANITY_OR_SPAM.has(w))) {
     return {
-      accepted: false,
-      pillars: [],
-      pillarScores: {},
-      tags: [],
-      tldr: [],
-      embedding: [],
-      reason: "Title contains inappropriate or low-quality placeholder text. Please revise your title.",
-      source: "fallback",
+      cleanBody: "",
+      error: "Title contains inappropriate or low-quality placeholder text. Please revise your title.",
     };
   }
 
@@ -100,29 +84,68 @@ function fallbackAnalyze(
 
   if (bodyWords.length < 20 || cleanBody.length < 100) {
     return {
-      accepted: false,
-      pillars: [],
-      pillarScores: {},
-      tags: [],
-      tldr: [],
-      embedding: [],
-      reason: `Article body is too short (${bodyWords.length} words). Please write at least 20 words of substantive Tech, Finance, or Math content.`,
-      source: "fallback",
+      cleanBody,
+      error: `Article body is too short (${bodyWords.length} words). Please write at least 20 words of substantive Tech, Finance, or Math content.`,
     };
   }
   if (bodyWords.some((w) => PROFANITY_OR_SPAM.has(w))) {
     return {
-      accepted: false,
-      pillars: [],
-      pillarScores: {},
-      tags: [],
-      tldr: [],
-      embedding: [],
-      reason: "Article body contains inappropriate or placeholder text. Please revise before publishing.",
-      source: "fallback",
+      cleanBody,
+      error: "Article body contains inappropriate or placeholder text. Please revise before publishing.",
     };
   }
   if (new Set(bodyWords).size / bodyWords.length < 0.35) {
+    return {
+      cleanBody,
+      error: "Article body appears overly repetitive or spam-like. Please write original technical content.",
+    };
+  }
+
+  return { cleanBody, error: null };
+}
+
+function normalizeVector(vec: number[]): number[] {
+  const norm = Math.sqrt(vec.reduce((acc, v) => acc + v * v, 0));
+  return norm === 0 ? vec : vec.map((v) => v / norm);
+}
+
+async function embedWithGemini(text: string): Promise<number[] | null> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return null;
+
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "models/gemini-embedding-001",
+          content: { parts: [{ text: text.slice(0, 3000) }] },
+          outputDimensionality: 384,
+        }),
+        signal: AbortSignal.timeout(8000),
+      }
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    const values = data?.embedding?.values;
+    return Array.isArray(values) ? normalizeVector(values.map(Number)) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function analyzeWithGemini(
+  title: string,
+  content: string,
+  userPillars?: string[]
+): Promise<AnalyzeResult | null> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return null;
+
+  const { cleanBody, error } = checkQuality(title, content);
+  if (error) {
     return {
       accepted: false,
       pillars: [],
@@ -130,7 +153,122 @@ function fallbackAnalyze(
       tags: [],
       tldr: [],
       embedding: [],
-      reason: "Article body appears overly repetitive or spam-like. Please write original technical content.",
+      reason: error,
+      source: "gemini",
+    };
+  }
+
+  try {
+    const prompt = `Analyze this blog submission for a platform strictly dedicated to Technology ("Tech"), Finance ("Finance"), and Mathematics ("Math").
+Return ONLY valid JSON matching:
+{
+  "accepted": boolean,
+  "titleAligned": boolean,
+  "pillars": ("Tech" | "Finance" | "Math")[],
+  "pillarScores": { "Technology": number, "Finance": number, "Mathematics": number },
+  "tags": string[],
+  "tldr": string[],
+  "reason": string | null
+}
+Rules:
+- Set accepted=true ONLY if the article substantially covers Technology, Finance, or Mathematics AND titleAligned=true (title accurately matches body).
+- If off-topic or title doesn't match body, set accepted=false and explain concisely in reason.
+- tags: 1 to 4 concise sub-topic tags (e.g. "Artificial Intelligence", "Quantitative Finance", "Databases & DBMS", "Algotrading", "Linear Algebra").
+- tldr: 2 to 3 crisp bullet sentences summarizing the key takeaways.
+
+Title: ${title}
+Body: ${cleanBody.slice(0, 6000)}`;
+
+    const [clsRes, emb] = await Promise.all([
+      fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig: { responseMimeType: "application/json" },
+          }),
+          signal: AbortSignal.timeout(15000),
+        }
+      ),
+      embedWithGemini(`${title}. ${cleanBody.slice(0, 2000)}`),
+    ]);
+
+    if (!clsRes.ok) return null;
+    const clsData = await clsRes.json();
+    const rawText = clsData?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!rawText) return null;
+
+    const parsed = JSON.parse(rawText);
+    const detectedPillars: Pillar[] = (Array.isArray(parsed.pillars) ? parsed.pillars : []).filter(
+      (p: unknown): p is Pillar => p === "Tech" || p === "Finance" || p === "Math"
+    );
+
+    if (!parsed.accepted || detectedPillars.length === 0) {
+      return {
+        accepted: false,
+        pillars: [],
+        pillarScores: parsed.pillarScores || {},
+        tags: [],
+        tldr: [],
+        embedding: emb || [],
+        reason:
+          parsed.reason ||
+          "This article doesn't appear closely related to Technology, Finance, or Math.",
+        source: "gemini",
+      };
+    }
+
+    const validUserPillars = (userPillars || []).filter(
+      (p): p is Pillar => p === "Tech" || p === "Finance" || p === "Math"
+    );
+    if (validUserPillars.length > 0) {
+      const mismatched = validUserPillars.filter((p) => !detectedPillars.includes(p));
+      if (mismatched.length > 0) {
+        return {
+          accepted: false,
+          pillars: detectedPillars,
+          pillarScores: parsed.pillarScores || {},
+          tags: [],
+          tldr: [],
+          embedding: emb || [],
+          reason: `Tag mismatch: You selected [${mismatched.join(", ")}], but the content matches [${detectedPillars.join(", ")}]. Please correct your topic tags to [${detectedPillars.join(", ")}] or leave them unselected for auto-tagging.`,
+          source: "gemini",
+        };
+      }
+    }
+
+    return {
+      accepted: true,
+      pillars: validUserPillars.length > 0 ? validUserPillars : detectedPillars,
+      pillarScores: parsed.pillarScores || {},
+      tags: Array.isArray(parsed.tags) ? parsed.tags.slice(0, 4).map(String) : detectedPillars,
+      tldr: Array.isArray(parsed.tldr) ? parsed.tldr.slice(0, 3).map(String) : [],
+      embedding: emb || [],
+      reason: null,
+      source: "gemini",
+    };
+  } catch {
+    return null;
+  }
+}
+
+function fallbackAnalyze(
+  title: string,
+  content: string,
+  userPillars?: string[]
+): AnalyzeResult {
+  const { cleanBody, error } = checkQuality(title, content);
+  if (error) {
+    return {
+      accepted: false,
+      pillars: [],
+      pillarScores: {},
+      tags: [],
+      tldr: [],
+      embedding: [],
+      reason: error,
       source: "fallback",
     };
   }
@@ -205,6 +343,9 @@ export async function analyzePostContent(
   content: string,
   userPillars?: string[]
 ): Promise<AnalyzeResult> {
+  const geminiResult = await analyzeWithGemini(title, content, userPillars);
+  if (geminiResult) return geminiResult;
+
   for (const baseUrl of getAiCandidates()) {
     try {
       const res = await fetch(`${baseUrl}/analyze`, {
@@ -230,13 +371,16 @@ export async function analyzePostContent(
         source: "transformer",
       };
     } catch {
-      // Try next candidate (e.g. local fallback)
+      // Try next candidate
     }
   }
   return fallbackAnalyze(title, content, userPillars);
 }
 
 export async function embedText(text: string): Promise<number[]> {
+  const geminiEmb = await embedWithGemini(text);
+  if (geminiEmb) return geminiEmb;
+
   for (const baseUrl of getAiCandidates()) {
     try {
       const res = await fetch(`${baseUrl}/embed`, {
